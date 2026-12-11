@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+-c requirements.txt
+pytest==9.0.2
+httpx==0.28.1

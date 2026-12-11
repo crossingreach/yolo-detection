@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+ultralytics==8.3.235
+torch==2.5.1
+torchvision==0.20.1
+onnx==1.17.0
+numpy==2.2.6
+opencv-python==4.11.0.86
