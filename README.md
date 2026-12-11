@@ -37,8 +37,9 @@ Both images run as `app`, uid 10001. Inference uses only the baked-in ONNX model
 - `GET /source`: source URL and license identifier.
 
 `YOLO_CONFIDENCE_THRESHOLD` defaults to `0.5`; `YOLO_NMS_THRESHOLD` defaults to `0.45`.
-`YOLO_MODEL_PATH` defaults to `/app/models/yolov8n.onnx`. `YOLO_MODEL_SHA256` is set in the image;
-startup refuses missing or mismatched model files before creating an inference session.
+`YOLO_MODEL_PATH` defaults to `/app/models/yolov8n.onnx`. The build records the exported model's SHA-256 next to
+it (`yolov8n.onnx.sha256`); startup refuses a missing model, a missing or empty record, or a model that does not match
+it, before creating an inference session. `YOLO_MODEL_SHA256` is optional: when set, the model must match it as well.
 `YOLO_SOURCE_URL` defaults to empty for standalone use; set it for deployment.
 
 ## Reproducible inputs
@@ -52,8 +53,12 @@ startup refuses missing or mismatched model files before creating an inference s
   `8a9e1a55f987a77f9966c2ac3f80aa8aa37b3c1a`, `yolov8n.pt`, SHA-256
   `31e20dde3def09e2cf938c7be6fe23d9150bbbe503982af13345706515f2ef95`, verified before loading.
 - Export: static 640x640 input, opset 17, CPU, no simplifier. Volatile ONNX metadata is removed.
-  Result SHA-256 `891f16a774b14e7036f170bdf796b0933c66c900f189b51ae4da0679b363d12b`,
-  checked after export, in the runtime image build, and at startup.
+  The export is NOT byte-reproducible across build hosts (same pins, different digests), so no export digest is
+  baked into the Dockerfiles: the pinned weights digest above is the supply-chain check. The build checks the export
+  graph (input 1x3x640x640, output 1x84x8400), records its SHA-256 in `yolov8n.onnx.sha256`, and the runtime image
+  build verifies the model against that record and runs one inference on a synthetic blank image. Startup verifies it
+  again: this catches a corrupted or swapped model file, not someone able to rewrite both files in the image (for an
+  exact model, set `YOLO_MODEL_SHA256`). Supply-chain integrity rests on the weights pin and the hash-locked toolchain.
 
 All Python dependencies, including transitive build, GPU and test packages, have exact versions and hashes in
 `requirements*.txt`. Installation uses `pip --require-hashes --no-deps`. Regenerate using `uv pip compile`

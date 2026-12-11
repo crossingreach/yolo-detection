@@ -17,8 +17,9 @@ def test_onnxruntime_telemetry_is_off_before_the_session_is_created(monkeypatch,
 
     path = tmp_path / "model.onnx"
     path.write_bytes(b"fake weights")
+    (tmp_path / "model.onnx.sha256").write_text(hashlib.sha256(b"fake weights").hexdigest(), encoding="ascii")
     monkeypatch.setattr(main, "MODEL_PATH", str(path))
-    monkeypatch.setattr(main, "MODEL_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(main, "MODEL_SHA256", "")
 
     calls = []
 

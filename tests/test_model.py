@@ -57,3 +57,18 @@ def test_real_model_finds_the_people_in_the_sample_photo(monkeypatch):
         assert detection["class"] == "person"
         x1, y1, x2, y2 = detection["bbox"]
         assert -10 <= x1 < x2 <= 820 and -10 <= y1 < y2 <= 1090  # bus.jpg is 810x1080 (boxes may graze the edge)
+
+
+def test_image_carries_the_build_time_hash_record():
+    import hashlib
+
+    record = open(main.MODEL_PATH + ".sha256", encoding="ascii").read().strip()
+    with open(main.MODEL_PATH, "rb") as model:
+        assert hashlib.sha256(model.read()).hexdigest() == record
+
+
+def test_build_time_functional_check_passes_on_the_real_model(monkeypatch):
+    import check_model
+
+    monkeypatch.setattr(main, "_session", None)
+    check_model.check(main._get_session())

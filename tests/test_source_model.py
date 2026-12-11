@@ -27,29 +27,86 @@ def test_source_reports_configured_url(monkeypatch):
     assert response.json() == {"source": "https://example.invalid/yolo-detection", "license": "AGPL-3.0-only"}
 
 
-@pytest.mark.parametrize("expected", ["", "0" * 64])
-def test_model_mismatch_refused_before_session(tmp_path, monkeypatch, expected):
+def _model(tmp_path, data=b"verified weights", record=True):
+    """A model file plus the build-time hash record (`<model>.sha256`) the image writes next to it."""
     path = tmp_path / "model.onnx"
-    path.write_bytes(b"wrong weights")
-    monkeypatch.setattr(main, "MODEL_PATH", str(path))
-    monkeypatch.setattr(main, "MODEL_SHA256", expected, raising=False)
-    monkeypatch.setattr(main, "_session", None)
+    path.write_bytes(data)
+    if record:
+        (tmp_path / "model.onnx.sha256").write_text(hashlib.sha256(data).hexdigest() + "\n", encoding="ascii")
+    return path
 
+
+def _refuse_session(monkeypatch):
     def refuse(*args, **kwargs):
         pytest.fail("session created before hash verification")
 
     monkeypatch.setattr(main.ort, "InferenceSession", refuse)
+
+
+@pytest.mark.parametrize("override", ["", "0" * 64])
+def test_tampered_model_refused_before_session(tmp_path, monkeypatch, override):
+    path = _model(tmp_path)
+    path.write_bytes(b"tampered weights")  # Modified after the build recorded its hash.
+    monkeypatch.setattr(main, "MODEL_PATH", str(path))
+    monkeypatch.setattr(main, "MODEL_SHA256", override, raising=False)
+    monkeypatch.setattr(main, "_session", None)
+    _refuse_session(monkeypatch)
     with pytest.raises(RuntimeError, match="sha256 mismatch"):
         main._get_session()
+
+
+@pytest.mark.parametrize("record", ["missing", "empty", "blank"])
+def test_missing_or_empty_hash_record_refused_before_session(tmp_path, monkeypatch, record):
+    path = _model(tmp_path, record=record != "missing")
+    if record != "missing":
+        (tmp_path / "model.onnx.sha256").write_text("" if record == "empty" else "  \n", encoding="ascii")
+    monkeypatch.setattr(main, "MODEL_PATH", str(path))
+    # Even an explicit (correct) pin does not stand in for the build-time record: fail closed.
+    monkeypatch.setattr(main, "MODEL_SHA256", hashlib.sha256(b"verified weights").hexdigest(), raising=False)
+    monkeypatch.setattr(main, "_session", None)
+    _refuse_session(monkeypatch)
+    with pytest.raises(RuntimeError, match="refusing to load"):
+        main._get_session()
+
+
+def test_explicit_pin_is_stricter_than_the_record(tmp_path, monkeypatch):
+    path = _model(tmp_path)  # Model matches its build-time record...
+    monkeypatch.setattr(main, "MODEL_PATH", str(path))
+    monkeypatch.setattr(main, "MODEL_SHA256", "0" * 64, raising=False)  # ...but not the operator's pin.
+    monkeypatch.setattr(main, "_session", None)
+    _refuse_session(monkeypatch)
+    with pytest.raises(RuntimeError, match="sha256 mismatch"):
+        main._get_session()
+
+
+@pytest.mark.parametrize("override", ["", "matching"])
+def test_recorded_model_loads(tmp_path, monkeypatch, override):
+    path = _model(tmp_path)
+    monkeypatch.setattr(main, "MODEL_PATH", str(path))
+    pin = hashlib.sha256(b"verified weights").hexdigest().upper() if override else ""
+    monkeypatch.setattr(main, "MODEL_SHA256", pin, raising=False)
+    monkeypatch.setattr(main, "_session", None)
+    monkeypatch.setattr(main.ort, "disable_telemetry_events", lambda: None)
+    created = []
+
+    class FakeSession:
+        def __init__(self, *args, **kwargs):
+            created.append(args)
+
+        def get_providers(self):
+            return ["CPUExecutionProvider"]
+
+    monkeypatch.setattr(main.ort, "InferenceSession", FakeSession)
+    main._get_session()
+    assert len(created) == 1
 
 
 @pytest.mark.parametrize("driver", [False, True])
 def test_cuda_used_only_when_the_driver_loads(tmp_path, monkeypatch, driver):
     # Without the NVIDIA driver, preloading the CUDA wheels and then creating a CUDA session segfaults the process.
-    path = tmp_path / "model.onnx"
-    path.write_bytes(b"verified weights")
+    path = _model(tmp_path)
     monkeypatch.setattr(main, "MODEL_PATH", str(path))
-    monkeypatch.setattr(main, "MODEL_SHA256", hashlib.sha256(path.read_bytes()).hexdigest(), raising=False)
+    monkeypatch.setattr(main, "MODEL_SHA256", "", raising=False)
     monkeypatch.setattr(main, "_session", None)
     monkeypatch.setattr(main.ort, "get_available_providers",
                         lambda: ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"])
@@ -82,10 +139,9 @@ def test_startup_refuses_missing_model(tmp_path, monkeypatch):
 
 
 def test_verified_model_loaded_at_startup(tmp_path, monkeypatch):
-    path = tmp_path / "model.onnx"
-    path.write_bytes(b"verified weights")
+    path = _model(tmp_path)
     monkeypatch.setattr(main, "MODEL_PATH", str(path))
-    monkeypatch.setattr(main, "MODEL_SHA256", hashlib.sha256(path.read_bytes()).hexdigest(), raising=False)
+    monkeypatch.setattr(main, "MODEL_SHA256", "", raising=False)
     monkeypatch.setattr(main, "_session", None)
     calls = []
 

@@ -15,7 +15,7 @@ import onnxruntime as ort
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
-from model_integrity import verify_sha256
+from model_integrity import verify_model
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -34,7 +34,7 @@ app = FastAPI(title="YOLO Person Detection Service", version="1.0.0", lifespan=l
 # ---------------------------------------------------------------------------
 
 MODEL_PATH = os.environ.get("YOLO_MODEL_PATH", "/app/models/yolov8n.onnx")
-MODEL_SHA256 = os.environ.get("YOLO_MODEL_SHA256", "")
+MODEL_SHA256 = os.environ.get("YOLO_MODEL_SHA256", "")  # Optional stricter pin; the build-time record is required.
 SOURCE_URL = os.environ.get("YOLO_SOURCE_URL", "")
 CONFIDENCE_THRESHOLD = float(os.environ.get("YOLO_CONFIDENCE_THRESHOLD", "0.5"))
 NMS_THRESHOLD = float(os.environ.get("YOLO_NMS_THRESHOLD", "0.45"))
@@ -57,7 +57,7 @@ def _get_session() -> ort.InferenceSession:
     """Lazy-load ONNX Runtime inference session."""
     global _session
     if _session is None:
-        verify_sha256(MODEL_PATH, MODEL_SHA256)
+        verify_model(MODEL_PATH, MODEL_SHA256)
         providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
         # Without the driver, preloading the CUDA wheels and creating a CUDA session crashes the process: use the CPU.
         if "CUDAExecutionProvider" in providers and not _cuda_driver_available():

@@ -5,7 +5,6 @@ ENV YOLO_CONFIG_DIR=/opt/ultralytics-config \
     YOLO_OFFLINE=1 \
     YOLO_AUTOINSTALL=false \
     YOLO_MODEL_PATH=/app/models/yolov8n.onnx \
-    YOLO_MODEL_SHA256=891f16a774b14e7036f170bdf796b0933c66c900f189b51ae4da0679b363d12b \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1
 RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 libgl1 libxcb1 \
@@ -16,6 +15,7 @@ RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements-build.
 # Analytics are fixed at import: persist settings in an EARLIER process.
 RUN mkdir -p /opt/ultralytics-config && yolo settings sync=False hub=False
 COPY check_telemetry_off.py download_model.py model_integrity.py ./
+# Verifies the pinned weights, exports, and records the export's SHA-256 in /app/models/yolov8n.onnx.sha256.
 RUN python download_model.py
 
 FROM builder AS telemetry-check
@@ -29,7 +29,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ORT_DISABLE_TELEMETRY=1 \
     YOLO_OFFLINE=1 \
     YOLO_MODEL_PATH=/app/models/yolov8n.onnx \
-    YOLO_MODEL_SHA256=891f16a774b14e7036f170bdf796b0933c66c900f189b51ae4da0679b363d12b \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1
 RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 curl \
@@ -38,9 +37,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends libglib2.0-0 cu
 WORKDIR /app
 COPY requirements.txt requirements.txt
 RUN pip install --require-hashes --no-deps -r requirements.txt
+# The model and its build-time hash record (the export is not byte-reproducible across hosts).
 COPY --from=telemetry-check /app/models /app/models
-COPY LICENSE README.md main.py model_integrity.py ./
-RUN python -c "import os; from model_integrity import verify_sha256; verify_sha256(os.environ['YOLO_MODEL_PATH'], os.environ['YOLO_MODEL_SHA256'])"
+COPY LICENSE README.md main.py model_integrity.py check_model.py ./
+# verify_model against the record, then one synthetic blank-image inference (output shape).
+RUN python check_model.py
 
 FROM base AS test
 COPY requirements-test.txt .

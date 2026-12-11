@@ -5,7 +5,7 @@ import shutil
 import urllib.request
 from pathlib import Path
 
-from model_integrity import verify_sha256
+from model_integrity import record_sha256, verify_sha256
 
 WEIGHTS_URL = (
     "https://huggingface.co/Ultralytics/YOLOv8/resolve/"
@@ -32,6 +32,21 @@ def export_model(weights: Path) -> Path:
     return exported
 
 
+def _dims(value_info) -> list[int]:
+    return [d.dim_value for d in value_info.type.tensor_type.shape.dim]
+
+
+def check_export(exported: Path) -> None:
+    """Static check of the exported graph (the runtime stage also runs one synthetic inference: check_model.py)."""
+    import onnx
+
+    graph = onnx.load(str(exported))
+    onnx.checker.check_model(graph)
+    inputs, outputs = [_dims(i) for i in graph.graph.input], [_dims(o) for o in graph.graph.output]
+    if inputs != [[1, 3, 640, 640]] or outputs != [[1, 84, 8400]]:
+        raise RuntimeError(f"unexpected export input/output shape: {inputs} -> {outputs}")
+
+
 def main():
     weights = Path("yolov8n.pt")
     if not weights.exists():
@@ -39,10 +54,16 @@ def main():
             shutil.copyfileobj(response, target)
     verify_sha256(str(weights), WEIGHTS_SHA256)
     exported = export_model(weights)
-    verify_sha256(str(exported), os.environ.get("YOLO_MODEL_SHA256", ""))
+    # The export is not byte-reproducible across hosts: no baked digest. An explicit pin is still honoured.
+    pinned = os.environ.get("YOLO_MODEL_SHA256", "").strip()
+    if pinned:
+        verify_sha256(str(exported), pinned)
+    check_export(exported)
     target = Path(os.environ.get("YOLO_MODEL_PATH", "/app/models/yolov8n.onnx"))
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(exported), str(target))
+    # Startup verifies the model against this build-time record (model_integrity.verify_model).
+    print(f"exported model sha256 {record_sha256(str(target))}")
 
 
 if __name__ == "__main__":
